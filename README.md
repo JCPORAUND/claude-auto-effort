@@ -50,7 +50,25 @@ To merge the hook entry into `~/.claude/settings.json` automatically (keeping a 
 ./install.sh --write-settings
 ```
 
+## Windows (native Claude Code)
+
+```powershell
+git clone https://github.com/JCPORAUND/claude-auto-effort
+cd claude-auto-effort
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -WriteSettings
+```
+
+- Copies the skills to `%USERPROFILE%\.claude\skills` and the hook to `%USERPROFILE%\.claude\hooks\auto-effort`.
+- Finds Python via the `py` launcher, then `python` / `python3` (the Microsoft Store stub is skipped) and writes its absolute path into the hook command.
+- Runs a self-test (prints `Self-test: PASS`), backs up `settings.json` and merges the hook entry. An older `effort_nudge.py` hook entry is replaced.
+- The hook reads stdin as UTF-8 bytes, so non-ASCII prompts (e.g. Korean) work on Windows consoles.
+- Uninstall: `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall`
+- Using Claude Code inside WSL? Run `./install.sh` inside WSL instead.
+
 ## Uninstall
+
+`./install.sh --uninstall` removes the skills, the hook and its `settings.json` entry (a `settings.json.bak` is kept). Or by hand:
+
 
 1. Remove the installed files:
    ```bash
@@ -106,7 +124,20 @@ cd claude-auto-effort
 ./install.sh --write-settings
 ```
 
+### Windows
+
+```powershell
+git clone https://github.com/JCPORAUND/claude-auto-effort
+cd claude-auto-effort
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -WriteSettings
+```
+
+`%USERPROFILE%\.claude`에 스킬과 훅을 복사하고, `py` 런처나 `python`으로 파이썬 경로를 찾아 훅 명령에 넣습니다. 자체 시험(`Self-test: PASS`) 뒤 `settings.json`을 백업하고 훅을 합칩니다. 한글 프롬프트도 UTF-8로 읽습니다. 제거는 `-Uninstall`, WSL에서는 `./install.sh`를 쓰세요.
+
 ### 제거
+
+`./install.sh --uninstall`(Windows는 `install.ps1 -Uninstall`)로 지우거나, 직접 지우려면:
+
 
 `~/.claude/hooks/auto-effort`와 `~/.claude/skills/{auto-effort,effort-*}`를 삭제하고, `~/.claude/settings.json`의 `UserPromptSubmit` 항목에서 `auto_effort.py`를 빼면 됩니다.
 

@@ -2,10 +2,11 @@
 set -euo pipefail
 
 WRITE_SETTINGS=0
+UNINSTALL=0
 
 usage() {
   cat <<'EOF'
-Usage: ./install.sh [--write-settings]
+Usage: ./install.sh [--write-settings] [--uninstall]
 
 Copies the auto-effort skills to ~/.claude/skills/ and the UserPromptSubmit hook
 to ~/.claude/hooks/auto-effort/. By default, ~/.claude/settings.json is NOT
@@ -14,6 +15,8 @@ modified; a JSON snippet is printed instead.
 Options:
   --write-settings  Merge the hook entry into ~/.claude/settings.json using
                     python3 json (creates settings.json.bak if it exists).
+  --uninstall       Remove the skills, the hook and its settings.json entry
+                    (settings.json.bak is kept).
   -h, --help        Show this help message.
 EOF
 }
@@ -22,6 +25,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --write-settings)
       WRITE_SETTINGS=1
+      shift
+      ;;
+    --uninstall)
+      UNINSTALL=1
       shift
       ;;
     -h|--help)
@@ -49,6 +56,40 @@ SKILLS=(
   "effort-xhigh"
   "auto-effort"
 )
+
+if [[ "$UNINSTALL" -eq 1 ]]; then
+  for skill in "${SKILLS[@]}"; do
+    rm -rf "${SKILLS_DST:?}/$skill"
+  done
+  rm -rf "${HOOK_DST:?}"
+  if [[ -f "$SETTINGS_FILE" ]]; then
+    cp "$SETTINGS_FILE" "${SETTINGS_FILE}.bak"
+    python3 - "$SETTINGS_FILE" <<'PY'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path, encoding="utf-8"))
+hooks = data.get("hooks", {})
+entries = hooks.get("UserPromptSubmit", [])
+for entry in list(entries):
+    subs = entry.get("hooks", []) if isinstance(entry, dict) else []
+    for h in list(subs):
+        if isinstance(h, dict) and "auto_effort.py" in str(h.get("command", "")):
+            subs.remove(h)
+    if isinstance(entry, dict) and not entry.get("hooks"):
+        entries.remove(entry)
+if not entries:
+    hooks.pop("UserPromptSubmit", None)
+if not hooks:
+    data.pop("hooks", None)
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(data, fh, indent=2, ensure_ascii=False)
+    fh.write("\n")
+print("Removed auto_effort.py hook entry from", path)
+PY
+  fi
+  echo "Uninstalled."
+  exit 0
+fi
 
 for skill in "${SKILLS[@]}"; do
   mkdir -p "$SKILLS_DST/$skill"
@@ -103,7 +144,12 @@ for entry in entries:
     sub_hooks = entry.get("hooks")
     if isinstance(sub_hooks, list):
         for h in sub_hooks:
-            if isinstance(h, dict) and "auto_effort.py" in str(h.get("command", "")):
+            cmd = str(h.get("command", "")) if isinstance(h, dict) else ""
+            if "auto_effort.py" in cmd:
+                already_registered = True
+                break
+            if "effort_nudge.py" in cmd:  # replace the older keyword-nudge hook
+                h["command"] = hook_cmd
                 already_registered = True
                 break
     if already_registered:

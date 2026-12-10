@@ -358,6 +358,16 @@ class TestHookIOAndDedupe(unittest.TestCase):
                 self.assertEqual(proc.stderr, b"")
 
 
+class TestUtf8Stdin(unittest.TestCase):
+    def test_korean_bytes_on_stdin(self):
+        import subprocess
+        hook = str(HOOKS_DIR / "auto_effort.py")
+        payload = '{"prompt":"배포해","session_id":"utf8-test-%d","effort":{"level":"medium"}}' % os.getpid()
+        r = subprocess.run([sys.executable, hook], input=payload.encode("utf-8"),
+                           capture_output=True, timeout=20)
+        self.assertIn(b"effort-high", r.stdout)
+
+
 class TestMoneyGuard(unittest.TestCase):
     def test_send_money_not_low(self):
         from auto_effort import classify_prompt
