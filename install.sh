@@ -54,6 +54,7 @@ SKILLS=(
   "effort-medium"
   "effort-high"
   "effort-xhigh"
+  "mythos-access"
   "auto-effort"
 )
 

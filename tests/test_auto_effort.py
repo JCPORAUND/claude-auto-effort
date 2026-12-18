@@ -1,4 +1,4 @@
-"""Unit and end-to-end tests for hooks/auto_effort.py."""
+"""Unit and end-to-end tests for hooks/auto_effort.py (v2)."""
 
 from __future__ import annotations
 
@@ -19,360 +19,408 @@ if str(HOOKS_DIR) not in sys.path:
 
 import auto_effort  # noqa: E402
 
+C = auto_effort.classify_prompt
+
+
+def lvl(prompt: str):
+    return C(prompt)[0]
+
 
 class TestClassification(unittest.TestCase):
-    """Verify ordered classification rules and real misfire regressions."""
+    def test_relays_are_low(self) -> None:
+        for p in ("send this to geo", "forward this to the design team", "pass this along to alex",
+                  "relay the update", "이 내용 전달해줘", "그대로 전해줘", "담당자에게 넘겨",
+                  "let 김지훈 know about this", "노무사한테 보내"):
+            with self.subTest(p=p):
+                self.assertEqual(lvl(p), "low")
 
-    def test_real_misfire_relay_send_this_to(self) -> None:
-        level, _ = auto_effort.classify_prompt("send this to geo")
-        self.assertEqual(level, "low")
+    def test_relay_with_work_is_not_low(self) -> None:
+        for p in ("review all the talk and send it to gemini",
+                  "비서팀장한테 보내기 전에 이 내용 검토해서 정리해"):
+            with self.subTest(p=p):
+                self.assertNotEqual(lvl(p), "low")
 
-        for prompt in (
-            "forward this to the design team",
-            "pass this along to alex",
-            "relay the update",
-            "이 내용 전달해줘",
-            "그대로 전해줘",
-            "담당자에게 넘겨",
-        ):
-            with self.subTest(prompt=prompt):
-                lvl, _ = auto_effort.classify_prompt(prompt)
-                self.assertEqual(lvl, "low")
+    def test_single_email_and_short_send(self) -> None:
+        for p in ("delete this email", "이 메일 지워", "메일 한 통 삭제해", "send it", "보내", "go ahead and send", "지워"):
+            with self.subTest(p=p):
+                self.assertEqual(lvl(p), "low")
+        self.assertNotEqual(lvl("permanently delete this email"), "low")
 
-    def test_real_misfire_single_email_delete(self) -> None:
-        for prompt in (
-            "delete this email",
-            "move this email to trash",
-            "메일 1통 삭제",
-            "이 메일 지워",
-            "이 메시지 삭제해줘",
-        ):
-            with self.subTest(prompt=prompt):
-                level, _ = auto_effort.classify_prompt(prompt)
-                self.assertEqual(level, "low")
+    def test_money_not_low(self) -> None:
+        self.assertNotEqual(lvl("send $500 to Sam"), "low")
+        self.assertNotEqual(lvl("30만원 보내"), "low")
 
-    def test_permanent_delete_overrides_single_email(self) -> None:
-        for prompt in (
-            "permanently delete this email",
-            "이 메일 영구 삭제해",
-        ):
-            with self.subTest(prompt=prompt):
-                level, _ = auto_effort.classify_prompt(prompt)
-                self.assertEqual(level, "high")
+    def test_bulk_delete_medium(self) -> None:
+        for p in ("delete all the old drafts", "전부 지워", "5개 삭제해"):
+            with self.subTest(p=p):
+                self.assertEqual(lvl(p), "medium")
 
-    def test_real_misfire_short_send(self) -> None:
-        for prompt in (
-            "보내",
-            "그대로 보내줘",
-            "send it",
-            "go ahead and send",
-            "ok go ahead and send it",
-        ):
-            with self.subTest(prompt=prompt):
-                level, _ = auto_effort.classify_prompt(prompt)
-                self.assertEqual(level, "low")
+    def test_high_and_xhigh(self) -> None:
+        for p in ("배포해", "deploy to prod", "급여 이체 준비해", "force push main", "세금계산서 발행"):
+            with self.subTest(p=p):
+                self.assertEqual(lvl(p), "high")
+        for p in ("장애 원인 분석해", "root cause of the outage", "소송 가능성 봐줘", "노무 분쟁 대응 검토"):
+            with self.subTest(p=p):
+                self.assertEqual(lvl(p), "xhigh")
 
-    def test_short_send_does_not_override_other_tasks_or_long_prompts(self) -> None:
-        level, _ = auto_effort.classify_prompt("초안 작성해서 보내")
-        self.assertEqual(level, "medium")
+    def test_bare_law_words_not_xhigh(self) -> None:
+        for p in ("법인 서류 보여줘", "노무사 연락처", "방법 알려줘"):
+            with self.subTest(p=p):
+                self.assertNotEqual(lvl(p), "xhigh")
 
-        level, _ = auto_effort.classify_prompt("급여 이체 보내")
-        self.assertEqual(level, "high")
+    def test_past_tense_not_high(self) -> None:
+        for p in ("배포했어, 확인해봐", "done 배포했어", "I already deployed it"):
+            with self.subTest(p=p):
+                self.assertNotEqual(lvl(p), "high")
+        # A past-tense report followed by a real request is still high.
+        for p in ("어제 배포했어, 오늘 다시 배포해", "배포하고 done 되면 알려줘"):
+            with self.subTest(p=p):
+                self.assertEqual(lvl(p), "high")
 
-        long_prompt = "please review every detail carefully and then send it tomorrow morning"
-        level, _ = auto_effort.classify_prompt(long_prompt)
-        self.assertIsNone(level)
+    def test_planning_is_high(self) -> None:
+        for p in ("이번 업그레이드 계획 세워줘", "design the permission gate", "구조를 설계하자",
+                  "how should we roll this out", "planning. set the goal first"):
+            with self.subTest(p=p):
+                self.assertEqual(auto_effort.classify(p)[0], "high")
+                self.assertTrue(auto_effort.classify(p)[2])
 
-    def test_bulk_delete_is_medium(self) -> None:
-        for prompt in (
-            "delete these 12 files",
-            "delete all old logs",
-            "전부 지워",
-            "여러 개 삭제해줘",
-            "임시 파일 5개 지워",
-        ):
-            with self.subTest(prompt=prompt):
-                level, _ = auto_effort.classify_prompt(prompt)
-                self.assertEqual(level, "medium")
+    def test_bare_planning_nouns_are_not_planning(self) -> None:
+        for p in ("생산계획 보여줘", "전략비서팀장한테 전달해", "설계 문서 보여줘", "what is the plan?"):
+            with self.subTest(p=p):
+                self.assertFalse(auto_effort.classify(p)[2])
+                self.assertEqual(lvl(p), "low")
 
-    def test_harness_blocks_and_code_and_quotes_ignored(self) -> None:
-        prompt = (
-            '<cross-session-message from-name="법무관리">hi</cross-session-message> '
-            "상태 보여줘"
-        )
-        level, _ = auto_effort.classify_prompt(prompt)
-        self.assertEqual(level, "low")
+    def test_work_verbs_medium(self) -> None:
+        for p in ("고쳐서 다시 올려", "open the 판매게시물 and post it", "review the sound of today and update",
+                  "직원 안내서 만들어", "이거 개선해줘"):
+            with self.subTest(p=p):
+                self.assertEqual(lvl(p), "medium")
 
-        with_system = (
-            "<system-reminder>incident root cause deploy drop table</system-reminder>\n"
-            "<task-notification>법률 검토 배포</task-notification>\n"
-            "<agent-message from='소송팀'>rm -rf /</agent-message>\n"
-            "```bash\nrm -rf /tmp/build && git push --force\n```\n"
-            "> 장애 원인 분석해달라고 했는데\n"
-            "list the files"
-        )
-        level, _ = auto_effort.classify_prompt(with_system)
-        self.assertEqual(level, "low")
+    def test_low_lookups_and_short_questions(self) -> None:
+        for p in ("check email", "read bridge", "2단계는 뭐야?", "무슨 게이샤?", "매출 얼마야", "상태 보여줘"):
+            with self.subTest(p=p):
+                self.assertEqual(lvl(p), "low")
 
-        only_noise = "<cross-session-message from-name='노무팀'>배포해</cross-session-message>"
-        level, _ = auto_effort.classify_prompt(only_noise)
-        self.assertIsNone(level)
+    def test_acks_keep(self) -> None:
+        for p in ("done", "ok", "응", "로그인했어", "이어서 해", "진행해", "됐어"):
+            with self.subTest(p=p):
+                self.assertEqual(lvl(p), "keep")
 
-    def test_no_xhigh_on_bare_law_or_common_korean_words(self) -> None:
-        for prompt in (
-            "방법 알려줘",
-            "사용법 알려줘",
-            "법인 정보 확인",
-            "법무팀 이름만 적어둬",
-            "법",
-            "law",
-        ):
-            with self.subTest(prompt=prompt):
-                level, _ = auto_effort.classify_prompt(prompt)
-                self.assertNotEqual(level, "xhigh")
+    def test_noise_ignored(self) -> None:
+        p = "<pasted_content id=x>배포 재시작 급여</pasted_content>\n요약만 보여줘"
+        self.assertNotEqual(lvl(p), "high")
+        self.assertEqual(lvl("```\nrm -rf /\n```"), None)
+        self.assertEqual(lvl("> 배포해\n"), None)
+        self.assertNotEqual(lvl("<!-- reply -->\n> 배포 완료\n\nok"), "high")
 
-    def test_high_and_xhigh_core_cases(self) -> None:
-        self.assertEqual(auto_effort.classify_prompt("배포해")[0], "high")
-        self.assertEqual(auto_effort.classify_prompt("장애 원인 찾아")[0], "xhigh")
-        self.assertEqual(auto_effort.classify_prompt("급여 이체 파일 만들어")[0], "high")
-
-        for prompt in (
-            "write a postmortem for the outage",
-            "find the incident root cause",
-            "check labor law implications",
-            "review contract termination damages",
-            "법률 검토 부탁해",
-            "부당해고 노무 이슈",
-            "손해배상 소송 대응",
-            "계약 해지 조건 검토",
-        ):
-            with self.subTest(xhigh_prompt=prompt):
-                self.assertEqual(auto_effort.classify_prompt(prompt)[0], "xhigh")
-
-        for prompt in (
-            "deploy to staging",
-            "restart production API",
-            "run db migrate",
-            "drop table old_events",
-            "rm -rf dist",
-            "install a cron job",
-            "git push --force origin main",
-            "세금계산서 발행",
-            "예약 작업 등록해줘",
-            "DB 수정 필요해",
-        ):
-            with self.subTest(high_prompt=prompt):
-                self.assertEqual(auto_effort.classify_prompt(prompt)[0], "high")
-
-    def test_medium_and_low_and_unmatched(self) -> None:
-        self.assertEqual(auto_effort.classify_prompt("refactor the parser")[0], "medium")
-        self.assertEqual(auto_effort.classify_prompt("코드 수정해줘")[0], "medium")
-        self.assertEqual(auto_effort.classify_prompt("what is the current status?")[0], "low")
-        self.assertEqual(auto_effort.classify_prompt("얼마인지 확인만 해줘")[0], "low")
-        self.assertEqual(auto_effort.classify_prompt("hello there"), (None, None))
+    def test_long_unmatched_is_medium(self) -> None:
+        self.assertEqual(lvl("가나다 " * 120), "medium")
 
 
-class TestHookIOAndDedupe(unittest.TestCase):
-    """Test subprocess execution, current-effort gating, formatting, dedupe, and errors."""
+class TestTranscript(unittest.TestCase):
+    def _write(self, entries):
+        fd, path = tempfile.mkstemp(suffix=".jsonl")
+        with os.fdopen(fd, "w") as fh:
+            for e in entries:
+                fh.write(json.dumps(e) + "\n")
+        return path
+
+    def test_reads_last_main_assistant(self) -> None:
+        path = self._write([
+            {"type": "assistant", "effort": "high", "message": {"model": "claude-opus-5-5"}},
+            {"type": "user"},
+            {"type": "assistant", "isSidechain": True, "effort": "low", "message": {"model": "claude-sonnet-5-5"}},
+            {"type": "assistant", "effort": "medium", "message": {"model": "claude-mythos-5-2"}},
+        ])
+        self.assertEqual(auto_effort.read_transcript_state(path), ("medium", "claude-mythos-5-2"))
+        self.assertEqual(auto_effort.read_transcript_state("/nonexistent"), (None, None))
+
+
+class TestTranscriptRollback(unittest.TestCase):
+    def _write(self, entries):
+        fd, path = tempfile.mkstemp(suffix=".jsonl")
+        with os.fdopen(fd, "w") as fh:
+            for e in entries:
+                fh.write(json.dumps(e) + "\n")
+        return path
+
+    @staticmethod
+    def _a(effort, stop, model="claude-opus-5-5"):
+        return {"type": "assistant", "effort": effort, "message": {"model": model, "stop_reason": stop}}
+
+    def _turn_with_skill(self, last_stop):
+        return [
+            {"type": "user", "message": {"content": "배포해"}},
+            self._a("medium", "tool_use"),
+            {"type": "user", "toolUseResult": {}, "message": {"content": [{"type": "tool_result"}]}},
+            {"type": "user", "isMeta": True, "invokedSkill": {"name": "effort-high"},
+             "message": {"content": [{"type": "text", "text": "x"}]}},
+            self._a("high", "tool_use"),
+            {"type": "user", "toolUseResult": {}, "message": {"content": [{"type": "tool_result"}]}},
+            self._a("high", last_stop),
+        ]
+
+    def test_finished_turn_rolls_back_skill_override(self) -> None:
+        path = self._write(self._turn_with_skill("end_turn"))
+        self.assertEqual(auto_effort.read_transcript_state(path)[0], "medium")
+
+    def test_running_turn_keeps_live_effort(self) -> None:
+        path = self._write(self._turn_with_skill("tool_use"))
+        self.assertEqual(auto_effort.read_transcript_state(path)[0], "high")
+
+    def test_model_switch_after_last_assistant_wins(self) -> None:
+        entries = self._turn_with_skill("end_turn") + [
+            {"type": "user", "message": {"content": "<local-command-stdout>Set model to `claude-mythos-5-2`</local-command-stdout>"}},
+        ]
+        path = self._write(entries)
+        self.assertEqual(auto_effort.read_transcript_state(path), ("medium", "claude-mythos-5-2"))
+
+    def test_synthetic_model_skipped(self) -> None:
+        path = self._write([self._a("low", "end_turn"), self._a(None, None, model="<synthetic>")])
+        self.assertEqual(auto_effort.read_transcript_state(path), ("low", "claude-opus-5-5"))
+
+
+class TestTurnBoundaries(unittest.TestCase):
+    """Regressions for 2026-12-18: current=high after a finished effort-high turn."""
 
     def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self.state_dir = self._tmpdir.name
+        self.tmp = tempfile.TemporaryDirectory()
 
     def tearDown(self) -> None:
-        self._tmpdir.cleanup()
+        self.tmp.cleanup()
 
-    def _run_hook(
-        self,
-        stdin_bytes: bytes,
-        env_extra: dict | None = None,
-    ) -> subprocess.CompletedProcess:
-        env = os.environ.copy()
-        env.pop("CLAUDE_EFFORT", None)
-        env["AUTO_EFFORT_STATE_DIR"] = self.state_dir
-        if env_extra:
-            env.update(env_extra)
-        return subprocess.run(
-            [sys.executable, str(HOOK_SCRIPT)],
-            input=stdin_bytes,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=env,
-            check=False,
-        )
+    def _write(self, entries):
+        path = os.path.join(self.tmp.name, "t.jsonl")
+        with open(path, "w") as fh:
+            for e in entries:
+                fh.write(json.dumps(e) + "\n")
+        return path
 
-    def _run_payload(
-        self, payload: dict, env_extra: dict | None = None
-    ) -> tuple[int, dict | None]:
-        proc = self._run_hook(
-            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            env_extra=env_extra,
-        )
-        self.assertEqual(proc.returncode, 0, msg=proc.stderr.decode("utf-8", "replace"))
-        self.assertEqual(proc.stderr, b"")
-        out = proc.stdout.decode("utf-8").strip()
-        if not out:
-            return proc.returncode, None
-        return proc.returncode, json.loads(out)
+    @staticmethod
+    def _a(effort, stop, model="claude-mythos-5-2", pad=0):
+        content = [{"type": "text", "text": "x" * pad}] if pad else [{"type": "tool_use"}]
+        return {"type": "assistant", "effort": effort, "message": {"model": model, "stop_reason": stop, "content": content}}
 
-    def test_silent_when_effort_matches_target(self) -> None:
-        _, out = self._run_payload(
-            {
-                "prompt": "배포해",
-                "session_id": "sess-same",
-                "effort": {"level": "high"},
-            }
-        )
-        self.assertIsNone(out)
+    @staticmethod
+    def _u(content, pid, **extra):
+        entry = {"type": "user", "promptId": pid, "message": {"content": content}}
+        entry.update(extra)
+        return entry
 
-    def test_printed_when_effort_differs_and_format_valid(self) -> None:
-        _, out = self._run_payload(
-            {
-                "prompt": "배포해",
-                "session_id": "sess-diff",
-                "effort": {"level": "medium"},
-            }
-        )
-        self.assertIsNotNone(out)
-        ctx = out["hookSpecificOutput"]["additionalContext"]
-        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
-        self.assertNotIn("\n", ctx)
-        self.assertLessEqual(len(ctx), 160)
-        self.assertEqual(
-            ctx,
-            '[auto-effort] target=high current=medium — invoke Skill "effort-high" before starting (배포).',
-        )
+    def _result(self, pid, pad=0):
+        return self._u([{"type": "tool_result", "content": "y" * pad}], pid)
 
-    def test_current_unknown_prints_for_high_and_xhigh_only(self) -> None:
-        _, out_high = self._run_payload({"prompt": "배포해", "session_id": "sess-u1"})
-        self.assertIsNotNone(out_high)
-        self.assertIn(
-            "target=high current=unknown",
-            out_high["hookSpecificOutput"]["additionalContext"],
-        )
+    def _skill(self, pid, level="high"):
+        return self._u([{"type": "text", "text": "Effort is set"}], pid, isMeta=True,
+                       invokedSkill={"name": f"effort-{level}"})
 
-        _, out_xhigh = self._run_payload(
-            {"prompt": "장애 원인 찾아", "session_id": "sess-u2"}
-        )
-        self.assertIsNotNone(out_xhigh)
-        self.assertIn(
-            "target=xhigh current=unknown",
-            out_xhigh["hookSpecificOutput"]["additionalContext"],
-        )
+    def _skill_turn(self, pid="p1", mid=None, pad=0, steps=3):
+        entries = [self._u("검토 다시해봐", pid), self._a("medium", "tool_use"), self._result(pid), self._skill(pid)]
+        if mid is not None:
+            entries.append(mid)
+        for _ in range(steps):
+            entries += [self._a("high", "tool_use", pad=pad), self._result(pid, pad=pad)]
+        entries.append(self._a("high", "end_turn"))
+        return entries
 
-        _, out_low = self._run_payload(
-            {"prompt": "상태 보여줘", "session_id": "sess-u3"}
-        )
-        self.assertIsNone(out_low)
+    def test_mid_turn_plain_message_keeps_rollback(self) -> None:
+        # A message typed (or a compaction summary written) mid-turn is a plain user string
+        # with the turn's promptId: it must not count as the start of the turn.
+        path = self._write(self._skill_turn(mid=self._u("with mythos", "p1")))
+        self.assertEqual(auto_effort.read_transcript_state(path)[0], "medium")
 
-        _, out_med = self._run_payload(
-            {"prompt": "refactor this function", "session_id": "sess-u4"}
-        )
-        self.assertIsNone(out_med)
+    def test_mid_turn_plain_message_without_prompt_id(self) -> None:
+        entries = self._skill_turn(mid=self._u("with mythos", "p1"))
+        for e in entries:
+            e.pop("promptId", None)
+        self.assertEqual(auto_effort.read_transcript_state(self._write(entries))[0], "medium")
 
-    def test_env_claude_effort_fallback(self) -> None:
-        _, out = self._run_payload(
-            {"prompt": "상태 보여줘", "session_id": "sess-env"},
-            env_extra={"CLAUDE_EFFORT": "high"},
-        )
-        self.assertIsNotNone(out)
-        self.assertIn(
-            "target=low current=high",
-            out["hookSpecificOutput"]["additionalContext"],
-        )
+    def test_turn_longer_than_first_window(self) -> None:
+        # The real turn was 746 KB; the old reader saw only the last 256 KiB and missed the skill.
+        entries = [self._a("low", "end_turn")] + self._skill_turn(pad=60000, steps=8)
+        path = self._write(entries)
+        self.assertGreater(os.path.getsize(path), auto_effort.TRANSCRIPT_WINDOWS[0] * 2)
+        self.assertEqual(auto_effort.read_transcript_state(path)[0], "medium")
 
-    def test_dedupe_within_five_prompts(self) -> None:
-        base = {
-            "prompt": "배포해",
-            "session_id": "sess-dedupe",
-            "effort": {"level": "medium"},
-        }
-        # Turn 1: emits
-        _, out1 = self._run_payload(base)
-        self.assertIsNotNone(out1)
+    def test_previous_turn_skill_does_not_leak(self) -> None:
+        entries = self._skill_turn("p1") + [self._u("다음 일", "p2"), self._a("medium", "end_turn")]
+        self.assertEqual(auto_effort.read_transcript_state(self._write(entries))[0], "medium")
 
-        # Turns 2..6 (within last 5 prompts): silent for same target & current
-        for _ in range(5):
-            _, out_dup = self._run_payload(base)
-            self.assertIsNone(out_dup)
+    def test_new_prompt_after_interrupted_tool_use_is_new_turn(self) -> None:
+        entries = [self._u("a", "p1"), self._a("medium", "tool_use"), self._skill("p1"),
+                   self._a("high", "tool_use"),
+                   self._u("nevermind", "p2"), self._a("low", "end_turn")]
+        self.assertEqual(auto_effort.read_transcript_state(self._write(entries))[0], "low")
 
-        # Turn 7 (6 prompts later): emits again
-        _, out7 = self._run_payload(base)
-        self.assertIsNotNone(out7)
+    def test_running_turn_with_fresh_skill_uses_skill_level(self) -> None:
+        entries = [self._u("a", "p1"), self._a("medium", "tool_use"), self._result("p1"), self._skill("p1", "xhigh")]
+        self.assertEqual(auto_effort.read_transcript_state(self._write(entries))[0], "xhigh")
 
-    def test_dedupe_allows_different_current_or_target_or_session(self) -> None:
-        _, out1 = self._run_payload(
-            {
-                "prompt": "배포해",
-                "session_id": "sess-a",
-                "effort": {"level": "medium"},
-            }
-        )
-        self.assertIsNotNone(out1)
+    def test_interrupted_turn_rolls_back(self) -> None:
+        entries = [self._u("a", "p1"), self._a("medium", "tool_use"), self._result("p1"), self._skill("p1"),
+                   self._a("high", "tool_use"),
+                   self._u([{"type": "text", "text": "[Request interrupted by user for tool use]"}], "p1")]
+        self.assertEqual(auto_effort.read_transcript_state(self._write(entries))[0], "medium")
 
-        # Different current -> emits
-        _, out_diff_curr = self._run_payload(
-            {
-                "prompt": "배포해",
-                "session_id": "sess-a",
-                "effort": {"level": "low"},
-            }
-        )
-        self.assertIsNotNone(out_diff_curr)
+    def test_skill_before_any_reply_falls_back_to_previous_turn(self) -> None:
+        entries = [self._u("x", "p0"), self._a("medium", "end_turn"),
+                   self._u("<command-name>/effort-high</command-name>", "p1"), self._skill("p1"),
+                   self._a("high", "end_turn")]
+        self.assertEqual(auto_effort.read_transcript_state(self._write(entries))[0], "medium")
 
-        # Different target -> emits
-        _, out_diff_target = self._run_payload(
-            {
-                "prompt": "상태 보여줘",
-                "session_id": "sess-a",
-                "effort": {"level": "medium"},
-            }
-        )
-        self.assertIsNotNone(out_diff_target)
+    def test_model_switch_not_yet_on_disk(self) -> None:
+        # Shape seen at hook time on 2026-12-18 after `/model claude-opus-5-5`: the
+        # local-command entries are flushed together with the prompt, after the hook reads.
+        before = self._skill_turn()
+        self.assertEqual(auto_effort.read_transcript_state(self._write(before)), ("medium", "claude-mythos-5-2"))
+        after = before + [
+            self._u("<local-command-caveat>x</local-command-caveat>", "p2", isMeta=True),
+            self._u("<command-name>/model</command-name>", "p2"),
+            self._u("<local-command-stdout>Set model to `claude-opus-5-5`</local-command-stdout>", "p2"),
+        ]
+        self.assertEqual(auto_effort.read_transcript_state(self._write(after)), ("medium", "claude-opus-5-5"))
 
-        # Different session -> emits
-        _, out_diff_sess = self._run_payload(
-            {
-                "prompt": "배포해",
-                "session_id": "sess-b",
-                "effort": {"level": "medium"},
-            }
-        )
-        self.assertIsNotNone(out_diff_sess)
 
-    def test_malformed_stdin_exits_zero_silently(self) -> None:
-        cases = (
-            b"",
-            b"   \n",
-            b"{not valid json",
-            b'["list", "not", "dict"]',
-            b"{}",
-            b'{"prompt": 123}',
-            b"\xff\xfe\xfd",
-        )
-        for raw in cases:
+class TestModelLine(unittest.TestCase):
+    def test_planning_on_opus_suggests_planner(self) -> None:
+        key, line = auto_effort.model_line("설계", "high", "opus", "mythos")
+        self.assertEqual(key, "plan")
+        self.assertIn("/model claude-mythos-5-2", line)
+        self.assertNotIn("mythos-access", line)
+        key, line = auto_effort.model_line("plan", "high", "sonnet", "fable")
+        self.assertIn("/model fable", line)
+        self.assertIn("mythos-access", line)
+
+    def test_execution_on_strong_suggests_opus(self) -> None:
+        for fam in ("mythos", "fable"):
+            key, line = auto_effort.model_line(None, "low", fam, "mythos")
+            self.assertEqual(key, "execute")
+            self.assertIn("/model opus", line)
+
+    def test_no_line_cases(self) -> None:
+        self.assertEqual(auto_effort.model_line("설계", "high", "mythos", "mythos"), (None, None))
+        self.assertEqual(auto_effort.model_line(None, "medium", "opus", "mythos"), (None, None))
+        self.assertEqual(auto_effort.model_line(None, "high", "mythos", "mythos"), (None, None))
+        self.assertEqual(auto_effort.model_line("설계", "high", "opus", "off"), (None, None))
+        self.assertEqual(auto_effort.model_line("설계", "high", None, "mythos"), (None, None))
+
+
+class TestEndToEnd(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = dict(os.environ)
+        self.env["AUTO_EFFORT_STATE_DIR"] = self.tmp.name
+        self.env["AUTO_EFFORT_CONFIG"] = os.path.join(self.tmp.name, "none.json")
+        self.env.pop("CLAUDE_EFFORT", None)
+        self.env.pop("AUTO_EFFORT_PLANNER", None)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _run(self, payload):
+        raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
+        proc = subprocess.run([sys.executable, str(HOOK_SCRIPT)], input=raw, capture_output=True,
+                              env=self.env, timeout=20)
+        text = None
+        if proc.stdout.strip():
+            text = json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
+        return proc, text
+
+    def _transcript(self, effort="medium", model="claude-opus-5-5"):
+        path = os.path.join(self.tmp.name, "t.jsonl")
+        with open(path, "w") as fh:
+            fh.write(json.dumps({"type": "assistant", "effort": effort, "message": {"model": model}}) + "\n")
+        return path
+
+    def test_every_user_turn_gets_self_judge_line(self) -> None:
+        t = self._transcript("medium")
+        for p in ("배포해", "check email", "random words here", "응"):
+            with self.subTest(p=p):
+                _, text = self._run({"prompt": p, "session_id": "s1", "transcript_path": t})
+                self.assertIn("[auto-effort] current=medium", text)
+                self.assertIn("judge the level", text)
+
+    def test_low_hint_mentions_sonnet(self) -> None:
+        _, text = self._run({"prompt": "check email", "session_id": "s2", "transcript_path": self._transcript()})
+        self.assertIn("hint=low", text)
+        self.assertIn('model "sonnet"', text)
+
+    def test_shell_turn_silent(self) -> None:
+        _, text = self._run({"prompt": "<bash-input>./deploy.sh</bash-input>", "session_id": "s3"})
+        self.assertIsNone(text)
+
+    def test_harness_turn_silent(self) -> None:
+        for msg in ('<cross-session-message from="x">배포 끝</cross-session-message>',
+                    '<agent-message from="a">report</agent-message>',
+                    '<task-notification><status>completed</status></task-notification>'):
+            with self.subTest(msg=msg):
+                _, text = self._run({"prompt": msg, "session_id": "s4", "transcript_path": self._transcript("xhigh")})
+                self.assertIsNone(text)
+
+    def test_line_shows_model_and_rules(self) -> None:
+        _, text = self._run({"prompt": "배포해", "session_id": "s4b", "transcript_path": self._transcript("medium")})
+        self.assertIn("current=medium hint=high", text)
+        self.assertIn("Last seen model=opus (unverified: trust the model ID in your system prompt)", text)
+        self.assertIn("Higher than current", text)
+        self.assertIn("skip it if the turn needs no tools", text)
+
+    def test_bare_noun_gets_no_model_line(self) -> None:
+        _, text = self._run({"prompt": "전략비서팀장한테 전달해", "session_id": "s4c", "transcript_path": self._transcript()})
+        self.assertNotIn("[auto-model]", text)
+
+    def test_execute_suggestion_window_is_long(self) -> None:
+        t = self._transcript("medium", "claude-mythos-5-2")
+        seen = []
+        for _ in range(12):
+            _, text = self._run({"prompt": "고쳐서 올려", "session_id": "s4d", "transcript_path": t})
+            seen.append("[auto-model]" in text)
+        self.assertEqual(seen, [True] + [False] * 11)
+
+    def test_payload_effort_wins_over_transcript(self) -> None:
+        _, text = self._run({"prompt": "배포해", "session_id": "s5", "effort": {"level": "xhigh"},
+                             "transcript_path": self._transcript("low")})
+        self.assertIn("current=xhigh", text)
+
+    def test_planner_suggestion_deduped(self) -> None:
+        t = self._transcript("medium", "claude-opus-5-5")
+        _, first = self._run({"prompt": "업그레이드 계획 세워줘", "session_id": "s6", "transcript_path": t})
+        self.assertIn("[auto-model]", first)
+        _, second = self._run({"prompt": "업그레이드 계획 세워줘", "session_id": "s6", "transcript_path": t})
+        self.assertNotIn("[auto-model]", second)
+
+    def test_planner_config_file(self) -> None:
+        _, text = self._run({"prompt": "design the gate", "session_id": "s7a", "transcript_path": self._transcript()})
+        self.assertIn("/model fable", text)  # default planner
+        cfg = os.path.join(self.tmp.name, "cfg.json")
+        with open(cfg, "w") as fh:
+            json.dump({"planner": "mythos"}, fh)
+        self.env["AUTO_EFFORT_CONFIG"] = cfg
+        _, text = self._run({"prompt": "design the gate", "session_id": "s7", "transcript_path": self._transcript()})
+        self.assertIn("/model claude-mythos-5-2", text)
+
+    def test_execution_on_mythos_suggests_opus(self) -> None:
+        t = self._transcript("medium", "claude-mythos-5-2")
+        _, text = self._run({"prompt": "고쳐서 올려", "session_id": "s8", "transcript_path": t})
+        self.assertIn("/model opus", text)
+
+    def test_stale_model_is_marked_unverified(self) -> None:
+        t = self._transcript("medium", "claude-mythos-5-2")
+        _, text = self._run({"prompt": "고쳐서 올려", "session_id": "s8b", "transcript_path": t})
+        self.assertNotIn("current=medium model=", text)
+        self.assertIn("Last seen model=mythos (unverified: trust the model ID in your system prompt)", text)
+        self.assertIn("If your system prompt's model ID is Mythos or Fable", text)
+
+    def test_korean_utf8_stdin(self) -> None:
+        _, text = self._run('{"prompt":"배포해","session_id":"s9","effort":{"level":"medium"}}'.encode("utf-8"))
+        self.assertIn("hint=high", text)
+
+    def test_malformed_stdin_silent(self) -> None:
+        for raw in (b"", b"  \n", b"{bad", b'["x"]', b"{}", b'{"prompt": 123}', b"\xff\xfe"):
             with self.subTest(raw=raw):
-                proc = self._run_hook(raw)
+                proc, text = self._run(raw)
                 self.assertEqual(proc.returncode, 0)
-                self.assertEqual(proc.stdout, b"")
+                self.assertIsNone(text)
                 self.assertEqual(proc.stderr, b"")
-
-
-class TestUtf8Stdin(unittest.TestCase):
-    def test_korean_bytes_on_stdin(self):
-        import subprocess
-        hook = str(HOOKS_DIR / "auto_effort.py")
-        payload = '{"prompt":"배포해","session_id":"utf8-test-%d","effort":{"level":"medium"}}' % os.getpid()
-        r = subprocess.run([sys.executable, hook], input=payload.encode("utf-8"),
-                           capture_output=True, timeout=20)
-        self.assertIn(b"effort-high", r.stdout)
-
-
-class TestMoneyGuard(unittest.TestCase):
-    def test_send_money_not_low(self):
-        from auto_effort import classify_prompt
-        self.assertNotEqual(classify_prompt("send $500 to Sam")[0], "low")
-        self.assertNotEqual(classify_prompt("30만원 보내")[0], "low")
 
 
 if __name__ == "__main__":

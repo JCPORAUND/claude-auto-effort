@@ -4,18 +4,35 @@ Automatic per-turn reasoning effort selection for Claude Code using a lightweigh
 
 ## What it does
 
-- **Classifies each prompt** into `low`, `medium`, `high`, or `xhigh` using ordered Korean + English keyword rules (while stripping harness XML blocks, fenced code blocks, and quoted lines).
-- **Triggers effort changes only when needed** by comparing the target level against the session's current effort (`effort.level` or `CLAUDE_EFFORT`) and deduplicating repeats within 5 prompts.
-- **Switches effort per turn with zero approval prompts** via four tiny `effort-<level>` skills that set frontmatter `effort: <level>`.
+- **Claude judges effort itself on every turn.** The hook adds one line to each prompt with the session's *real* current effort (read from the transcript) and a regex hint. Once Claude understands the request, it picks the level. To go higher it calls `effort-<level>` first. To go lower it batches that call with its first tool calls, and skips it on turns that need no tools, because an extra call re-reads the whole context.
+- **Regex hints cover the common cases.** These include relays, single-email deletes, short sends, lookups and short questions (`low`); work verbs such as fix, make, post, review, upgrade, 고쳐, 만들어, 올려 and 검토 (`medium`); deploys, payroll, transfers, force pushes and planning or design (`high`); and incident root cause and legal or labor disputes (`xhigh`). Acks and continuations (`ok`, `done`, `로그인했어`, `이어서`) keep the current level.
+- **Noise is ignored.** Pasted content, `!` shell commands, fenced code, quoted lines, HTML comments and past-tense reports (`배포했어`, `deployed`) don't count. Relay or notification turns (cross-session messages, task notifications, subagent reports) get no line: they are short, and an extra call would cost more than it saves.
+- **Model guidance (`[auto-model]`).**
+  - Planning turns on Opus or Sonnet get a one-line suggestion to plan on Fable (or Mythos, for verified organizations).
+  - Execution turns on Mythos or Fable get a suggestion to switch back to Opus once the goal and approach are settled.
+  - Light subagent work gets `model: "sonnet"`.
+  - The hook never switches models itself; only the user can run `/model`.
+- **No approval prompts.** Four tiny `effort-<level>` skills set frontmatter `effort: <level>` for the rest of the turn.
 
 ## How it works
 
-1. On every prompt, Claude Code runs `hooks/auto_effort.py` (`UserPromptSubmit`).
-2. Hooks cannot change effort directly, so when `target != current`, the hook injects a single-line `additionalContext` nudge:
+1. On every prompt, Claude Code runs `hooks/auto_effort.py` (`UserPromptSubmit`). It reads the tail of `transcript_path` for the current effort and the last seen model. The previous turn is found by its `promptId`, so messages sent mid-turn do not cut it short, and a one-turn skill override from that turn is rolled back. A `/model` switch made right before the prompt is written to the transcript only after the hook runs, so the model is marked unverified and Claude trusts the model ID in its own system prompt.
+2. It injects `additionalContext` like:
    ```text
-   [auto-effort] target=high current=medium — invoke Skill "effort-high" before starting (deploy).
+   [auto-effort] current=medium hint=high (계획). Once you understand the request, judge the level yourself ... Last seen model=opus (unverified: trust the model ID in your system prompt).
+   [auto-model] looks like a planning turn (계획). If your system prompt's model ID is not Mythos or Fable and this really sets the goal and approach for multi-step work, first tell the user in one line that planning is better on Fable (/model fable) and wait ...
    ```
-3. Claude invokes `Skill("effort-high")` first. Its frontmatter `effort: high` sets reasoning effort for the rest of that turn with no approval card, and the next turn automatically returns to the session default.
+3. Claude calls `Skill("effort-high")` first if needed. The next turn returns to the session default. Model suggestions repeat at most once per 5 prompts (planning) or 20 prompts (back to Opus).
+
+### Planner model setting
+
+`~/.claude/auto-effort.json` (or env `AUTO_EFFORT_PLANNER`):
+
+```json
+{"planner": "fable"}
+```
+
+`fable` (default), `mythos`, or `off`. Mythos 5.2 is available only to organizations verified through Anthropic's verification programs, and it has the same specifications and pricing as Fable 5.2, so Fable is the right planner for most users. The `mythos-access` skill helps check access and apply.
 
 ## Install
 
@@ -92,7 +109,8 @@ python3 -m unittest discover -s tests
 ## Limits
 
 - **Per-turn only:** Skill frontmatter `effort:` applies only to the current turn and resets to the session level on the next turn. For a session-wide change, use `/effort <level>`.
-- **Rule-based matching:** Classification uses deterministic keyword/regex heuristics (stdlib only, zero latency), not an LLM call.
+- **Hints are regex; the decision is Claude's.** The hint is stdlib-only and zero-latency. Claude makes the final call after reading the request, and the reasoning it spends before the skill call runs at the previous level.
+- **Models switch only by the user.** Skills and hooks cannot change the main session model, so `[auto-model]` only suggests `/model ...`.
 
 ---
 
@@ -102,13 +120,24 @@ Claude Code가 작업 성격에 맞춰 턴 단위로 추론 강도(`effort`)를 
 
 ### 하는 일
 
-- 한국어·영어 규칙으로 프롬프트를 `low` / `medium` / `high` / `xhigh`로 분류합니다(하네스 블록·코드 펜스·인용줄 제외).
-- 현재 세션 수준(`effort.level` 또는 `CLAUDE_EFFORT`)과 다를 때만 안내하며, 같은 세션의 최근 5턴 내 동일 조합은 중복 출력하지 않습니다.
-- `effort-<level>` 스킬의 frontmatter(`effort:`)를 통해 승인 팝업 없이 해당 턴의 추론 강도를 바꿉니다.
+- **매 턴 Claude가 직접 판정합니다.** 훅은 대화 기록에서 읽은 *실제* 현재 수준과 정규식 힌트를 한 줄로 붙입니다. Claude는 요청을 이해한 뒤 수준을 정합니다. 올릴 때는 `effort-<level>`을 먼저 부릅니다. 내릴 때는 첫 도구 호출과 같이 부르고, 도구가 필요 없는 짧은 답이면 부르지 않습니다. 호출이 한 번 늘면 문맥 전체를 다시 읽어서 아끼는 것보다 더 들기 때문입니다.
+- **힌트 규칙:**
+  - `low`: 전달, 메일 1통 삭제, 짧은 「보내」, 조회, 짧은 질문
+  - `medium`: 고쳐, 만들어, 올려, 검토, 업그레이드 같은 작업 동사
+  - `high`: 배포, 급여, 이체, 강제 푸시, 계획·설계
+  - `xhigh`: 장애 원인, 소송, 노무 분쟁
+  - 「응」, 「done」, 「로그인했어」, 「이어서」는 지금 수준을 그대로 유지합니다.
+- **분류에서 빼는 것:** 붙여넣은 글, `!` 셸 명령, 코드 펜스, 인용줄, 이미 끝난 일을 알리는 말(「배포했어」)은 분류에 쓰지 않습니다. 세션 간 메시지와 알림 턴에는 안내를 붙이지 않습니다.
+- **모델 안내 (`[auto-model]`):**
+  - 계획 턴이 Opus나 Sonnet에서 돌면 Fable(검증받은 조직은 Mythos)로 계획하자고 한 줄 제안합니다.
+  - Mythos나 Fable에서 실행 작업을 하면, 목표와 방법이 정해진 뒤 Opus로 돌아가자고 제안합니다.
+  - 가벼운 하위 작업은 `model: "sonnet"`으로 보내라고 안내합니다.
+  - 모델 전환은 사용자만 할 수 있습니다(`/model`).
+  - 프롬프트 직전에 한 `/model` 전환은 훅이 돈 뒤에야 기록되므로, 안내 줄의 모델은 「마지막으로 본 모델」로만 표시하고 Claude는 자기 시스템 프롬프트의 모델 ID를 따릅니다.
 
 ### 동작 방식
 
-`UserPromptSubmit` 훅(`auto_effort.py`)이 `target ≠ current`를 감지해 한 줄 안내를 추가하면, Claude가 작업 전에 `effort-<target>` 스킬을 호출해 그 턴의 추론 강도를 맞춥니다. 다음 턴에는 원래 세션 수준으로 자동 복귀합니다.
+`UserPromptSubmit` 훅(`auto_effort.py`)이 매 턴 한두 줄을 덧붙이면, Claude가 판정한 뒤 필요하면 `effort-<level>` 스킬을 먼저 부릅니다. 다음 턴에는 원래 세션 수준으로 돌아갑니다. 계획용 모델은 `~/.claude/auto-effort.json`의 `{"planner": "fable" | "mythos" | "off"}`로 정하고, 기본값은 `fable`입니다. Mythos 5.2는 Anthropic 검증 프로그램을 통과한 조직만 쓸 수 있고 Fable 5.2와 사양·가격이 같습니다. 권한 확인과 신청은 `mythos-access` 스킬이 도와줍니다.
 
 ### 설치
 
@@ -145,3 +174,11 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -WriteSettings
 
 - `hooks/auto_effort.py` 상단의 규칙 목록을 수정하고 `python3 -m unittest discover -s tests`로 확인합니다.
 - 스킬 `effort:`는 **현재 턴에만** 적용됩니다. 세션 전체 기본값을 바꾸려면 `/effort <level>`을 사용하세요.
+
+---
+
+## About / 만든 곳
+
+Built and used every day by [ORAUND Coffee Roastery](https://oraund.com), a specialty coffee roastery in Gwangju-si, Gyeonggi-do, Korea, to run its own AI operations with Claude Code. Verified facts about ORAUND: https://facts.oraund.com
+
+경기도 광주시의 스페셜티 커피 로스터리 [오라운트](https://oraund.com)가 만들어, 로스터리 운영용 Claude Code에 매일 쓰고 있습니다. 오라운트 사실 정리: https://facts.oraund.com

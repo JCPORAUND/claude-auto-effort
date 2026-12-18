@@ -27,7 +27,7 @@ $SkillsDst = Join-Path $ClaudeHome 'skills'
 $HookDir   = Join-Path $ClaudeHome 'hooks\auto-effort'
 $HookPath  = Join-Path $HookDir 'auto_effort.py'
 $Settings  = Join-Path $ClaudeHome 'settings.json'
-$Skills    = @('effort-low', 'effort-medium', 'effort-high', 'effort-xhigh', 'auto-effort')
+$Skills    = @('effort-low', 'effort-medium', 'effort-high', 'effort-xhigh', 'auto-effort', 'mythos-access')
 
 function Find-Python {
   # 1) py launcher, 2) python, 3) python3 — skip the Microsoft Store stub (WindowsApps).
