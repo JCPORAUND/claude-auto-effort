@@ -305,6 +305,41 @@ class TestModelLine(unittest.TestCase):
         self.assertEqual(auto_effort.model_line("설계", "high", None, "mythos"), (None, None))
 
 
+class TestSelfSwitch(unittest.TestCase):
+    def test_plan_self_switch(self) -> None:
+        key, line = auto_effort.model_line("설계", "high", "opus", "mythos", True)
+        self.assertEqual(key, "plan-self")
+        self.assertIn("set_session_model (session_id self, model claude-mythos-5-2)", line)
+        self.assertLessEqual(len(line), auto_effort.MAX_LINE_LEN)
+
+    def test_execute_self_switch_even_without_hint(self) -> None:
+        for level in ("low", "medium", "keep", None):
+            key, line = auto_effort.model_line(None, level, "mythos", "mythos", True)
+            self.assertEqual(key, "execute-self")
+            self.assertIn("model claude-opus-5-5", line)
+
+    def test_default_is_ask_first(self) -> None:
+        key, line = auto_effort.model_line(None, "medium", "mythos", "mythos")
+        self.assertEqual(key, "execute")
+        self.assertNotIn("opted in", line)
+
+    def test_config_flag(self) -> None:
+        import tempfile, json as _j
+        with tempfile.TemporaryDirectory() as d:
+            cfg = os.path.join(d, "c.json")
+            open(cfg, "w").write(_j.dumps({"planner": "mythos", "self_switch": True}))
+            old = os.environ.get("AUTO_EFFORT_CONFIG")
+            os.environ["AUTO_EFFORT_CONFIG"] = cfg
+            os.environ.pop("AUTO_EFFORT_SELF_SWITCH", None)
+            try:
+                self.assertTrue(auto_effort.self_switch_setting())
+            finally:
+                if old is None:
+                    os.environ.pop("AUTO_EFFORT_CONFIG", None)
+                else:
+                    os.environ["AUTO_EFFORT_CONFIG"] = old
+
+
 class TestEndToEnd(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()

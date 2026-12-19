@@ -32,7 +32,7 @@ Automatic per-turn reasoning effort selection for Claude Code using a lightweigh
 {"planner": "fable"}
 ```
 
-`fable` (default), `mythos`, or `off`. Mythos 5.2 is available only to organizations verified through Anthropic's verification programs, and it has the same specifications and pricing as Fable 5.2, so Fable is the right planner for most users. The `mythos-access` skill helps check access and apply.
+`fable` (default), `mythos`, or `off`. Add `"self_switch": true` to let Claude switch its own model without asking first (desktop app only; the app's approval prompt still applies). Mythos 5.2 is available only to organizations verified through Anthropic's verification programs, and it has the same specifications and pricing as Fable 5.2, so Fable is the right planner for most users. The `mythos-access` skill helps check access and apply.
 
 ## Install
 
@@ -137,7 +137,7 @@ Claude Code가 작업 성격에 맞춰 턴 단위로 추론 강도(`effort`)를 
 
 ### 동작 방식
 
-`UserPromptSubmit` 훅(`auto_effort.py`)이 매 턴 한두 줄을 덧붙이면, Claude가 판정한 뒤 필요하면 `effort-<level>` 스킬을 먼저 부릅니다. 다음 턴에는 원래 세션 수준으로 돌아갑니다. 계획용 모델은 `~/.claude/auto-effort.json`의 `{"planner": "fable" | "mythos" | "off"}`로 정하고, 기본값은 `fable`입니다. Mythos 5.2는 Anthropic 검증 프로그램을 통과한 조직만 쓸 수 있고 Fable 5.2와 사양·가격이 같습니다. 권한 확인과 신청은 `mythos-access` 스킬이 도와줍니다.
+`UserPromptSubmit` 훅(`auto_effort.py`)이 매 턴 한두 줄을 덧붙이면, Claude가 판정한 뒤 필요하면 `effort-<level>` 스킬을 먼저 부릅니다. 다음 턴에는 원래 세션 수준으로 돌아갑니다. 계획용 모델은 `~/.claude/auto-effort.json`의 `{"planner": "fable" | "mythos" | "off"}`로 정하고, 기본값은 `fable`입니다. `"self_switch": true`를 넣으면 Claude가 먼저 묻지 않고 데스크톱 앱 도구로 직접 모델을 바꿉니다(앱 승인 창은 그대로 뜰 수 있음). Mythos 5.2는 Anthropic 검증 프로그램을 통과한 조직만 쓸 수 있고 Fable 5.2와 사양·가격이 같습니다. 권한 확인과 신청은 `mythos-access` 스킬이 도와줍니다.
 
 ### 설치
 
