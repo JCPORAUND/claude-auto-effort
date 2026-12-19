@@ -11,7 +11,7 @@ Automatic per-turn reasoning effort selection for Claude Code using a lightweigh
   - Planning turns on Opus or Sonnet get a one-line suggestion to plan on Fable (or Mythos, for verified organizations).
   - Execution turns on Mythos or Fable get a suggestion to switch back to Opus once the goal and approach are settled.
   - Light subagent work gets `model: "sonnet"`.
-  - The hook never switches models itself; only the user can run `/model`.
+  - The hook never switches models itself. After the user says yes, Claude switches its own session with the desktop app's `set_session_model` tool where it exists; otherwise the user runs `/model`.
 - **No approval prompts.** Four tiny `effort-<level>` skills set frontmatter `effort: <level>` for the rest of the turn.
 
 ## How it works
@@ -110,7 +110,7 @@ python3 -m unittest discover -s tests
 
 - **Per-turn only:** Skill frontmatter `effort:` applies only to the current turn and resets to the session level on the next turn. For a session-wide change, use `/effort <level>`.
 - **Hints are regex; the decision is Claude's.** The hint is stdlib-only and zero-latency. Claude makes the final call after reading the request, and the reasoning it spends before the skill call runs at the previous level.
-- **Models switch only by the user.** Skills and hooks cannot change the main session model, so `[auto-model]` only suggests `/model ...`.
+- **Model switches need the user's yes.** Skills and hooks cannot change the model. In the desktop app Claude can switch itself with `set_session_model` once the user agrees (the app may ask again); elsewhere the user runs `/model ...`.
 
 ---
 
@@ -132,7 +132,7 @@ Claude Code가 작업 성격에 맞춰 턴 단위로 추론 강도(`effort`)를 
   - 계획 턴이 Opus나 Sonnet에서 돌면 Fable(검증받은 조직은 Mythos)로 계획하자고 한 줄 제안합니다.
   - Mythos나 Fable에서 실행 작업을 하면, 목표와 방법이 정해진 뒤 Opus로 돌아가자고 제안합니다.
   - 가벼운 하위 작업은 `model: "sonnet"`으로 보내라고 안내합니다.
-  - 모델 전환은 사용자만 할 수 있습니다(`/model`).
+  - 사용자가 「응」 하면 데스크톱 앱에서는 Claude가 `set_session_model`로 직접 모델을 바꿉니다(앱이 한 번 더 물을 수 있음). 그 도구가 없는 곳에서는 사용자가 `/model`을 칩니다.
   - 프롬프트 직전에 한 `/model` 전환은 훅이 돈 뒤에야 기록되므로, 안내 줄의 모델은 「마지막으로 본 모델」로만 표시하고 Claude는 자기 시스템 프롬프트의 모델 ID를 따릅니다.
 
 ### 동작 방식

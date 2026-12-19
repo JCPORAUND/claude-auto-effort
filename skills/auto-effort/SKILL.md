@@ -32,9 +32,9 @@ Match reasoning effort to each turn's task instead of keeping an entire session 
 
 ## 2b. Model Guidance (`[auto-model]`)
 
-Claude cannot change its own model; only the user can, with `/model`.
-- **Planning turn on Opus or Sonnet:** a planning turn sets the goal and the approach for multi-step or costly work. Say in one line that planning is better on the planner model and wait. The planner is Fable (`/model fable`) by default, or Mythos (`/model claude-mythos-5-2`) when `~/.claude/auto-effort.json` has `{"planner": "mythos"}`. If the user declines, proceed. Do this when the hook says so, or when you judge it yourself from the model ID in your system prompt. Ask at most once per task.
-- **Execution on Mythos or Fable:** once the goal and approach are settled, suggest once switching back to Opus (`/model opus`).
+Skills and hooks cannot switch the model. In the Claude desktop app, Claude can switch its own session with `set_session_model` (`session_id: "self"`, model id as the picker lists it), but only after the user says yes to that switch, and the app may still show its own approval. Elsewhere the user runs `/model`.
+- **Planning turn on Opus or Sonnet:** a planning turn sets the goal and the approach for multi-step or costly work. Say in one line that planning is better on the planner model and ask. On yes, switch yourself (above) and say so in one line. The planner is Fable (`/model fable`) by default, or Mythos (`/model claude-mythos-5-2`) when `~/.claude/auto-effort.json` has `{"planner": "mythos"}`. If the user declines, proceed. Do this when the hook says so, or when you judge it yourself from the model ID in your system prompt. Ask at most once per task.
+- **Execution on Mythos or Fable:** once the goal and approach are settled, offer once to switch back to Opus (`/model opus`); on yes, switch yourself and say so in one line.
 - **No Mythos access:** the `mythos-access` skill explains how to check and apply. Fable 5.2 has the same specs and price, so most users can stay on Fable.
 - **Light subagent work** (lookups, counting, relays, reading logs): pass `model: "sonnet"` on the `Agent` call with `effort: "low"`.
 

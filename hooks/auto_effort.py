@@ -645,15 +645,16 @@ def model_line(planning: Optional[str], level: Optional[str], family: Optional[s
     if planning and not strong:
         extra = ' No Mythos access? Skill "mythos-access".' if planner == "fable" else ""
         return "plan", _clip(
-            f"[auto-model] looks like a planning turn ({planning}). If your system prompt's model ID is not "
-            f"Mythos or Fable and this really sets the goal and approach for multi-step work, first tell the user "
+            f"[auto-model] looks like a planning turn ({planning}). If your model ID is not "
+            f"Mythos or Fable and this sets the goal and approach for multi-step work, tell the user "
             f"in one line that planning is better on "
-            f"{PLANNER_LABEL[planner]} (/model {PLANNER_MODEL_ALIAS[planner]}) and wait; if they decline, proceed.{extra}"
+            f"{PLANNER_LABEL[planner]} (/model {PLANNER_MODEL_ALIAS[planner]}) and ask; on yes, switch yourself with set_session_model (session_id self) if available, else they run /model; if declined, proceed.{extra}"
         )
     if strong and not planning and level in ("low", "medium", "keep"):
         return "execute", _clip(
             f"[auto-model] not a planning turn. If your system prompt's model ID is Mythos or Fable and the goal "
-            f"and approach are settled, suggest once switching back to Opus (/model opus) to save cost."
+            f"and approach are settled, offer once to switch back to Opus (/model opus) to save cost; on yes, switch yourself "
+            f"with set_session_model (session_id self) if you have it."
         )
     return None, None
 
