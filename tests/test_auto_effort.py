@@ -304,40 +304,47 @@ class TestModelLine(unittest.TestCase):
         self.assertEqual(auto_effort.model_line("설계", "high", "opus", "off"), (None, None))
         self.assertEqual(auto_effort.model_line("설계", "high", None, "mythos"), (None, None))
 
-
-class TestSelfSwitch(unittest.TestCase):
-    def test_plan_self_switch(self) -> None:
-        key, line = auto_effort.model_line("설계", "high", "opus", "mythos", True)
-        self.assertEqual(key, "plan-self")
-        self.assertIn("set_session_model (session_id self, model claude-mythos-5-2)", line)
-        self.assertLessEqual(len(line), auto_effort.MAX_LINE_LEN)
-
-    def test_execute_self_switch_even_without_hint(self) -> None:
-        for level in ("low", "medium", "keep", None):
-            key, line = auto_effort.model_line(None, level, "mythos", "mythos", True)
-            self.assertEqual(key, "execute-self")
-            self.assertIn("model claude-opus-5-5", line)
-
-    def test_default_is_ask_first(self) -> None:
-        key, line = auto_effort.model_line(None, "medium", "mythos", "mythos")
-        self.assertEqual(key, "execute")
-        self.assertNotIn("opted in", line)
-
-    def test_config_flag(self) -> None:
-        import tempfile, json as _j
+    def test_self_switch_config_has_no_effect(self) -> None:
+        import inspect
+        self.assertEqual(len(inspect.signature(auto_effort.model_line).parameters), 4)
+        self.assertFalse(hasattr(auto_effort, "self_switch_setting"))
+        for planner in ("fable", "mythos"):
+            _, pline = auto_effort.model_line("architecture", "high", "opus", planner)
+            self.assertLessEqual(len(pline), auto_effort.MAX_LINE_LEN)
+            self.assertNotIn("...", pline)
+            self.assertIn("if that is refused or unavailable, ask the user to type /model", pline)
+        _, eline = auto_effort.model_line(None, "medium", "mythos", "mythos")
+        self.assertLessEqual(len(eline), auto_effort.MAX_LINE_LEN)
+        self.assertIn("if that is refused or unavailable, ask the user to type /model opus", eline)
         with tempfile.TemporaryDirectory() as d:
             cfg = os.path.join(d, "c.json")
-            open(cfg, "w").write(_j.dumps({"planner": "mythos", "self_switch": True}))
-            old = os.environ.get("AUTO_EFFORT_CONFIG")
+            tpath = os.path.join(d, "t.jsonl")
+            with open(cfg, "w", encoding="utf-8") as fh:
+                json.dump({"planner": "fable", "self_switch": True}, fh)
+            with open(tpath, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "assistant", "effort": "medium", "message": {"model": "claude-opus-5-5"}}) + "\n")
+            old_cfg = os.environ.get("AUTO_EFFORT_CONFIG")
+            old_state = os.environ.get("AUTO_EFFORT_STATE_DIR")
             os.environ["AUTO_EFFORT_CONFIG"] = cfg
-            os.environ.pop("AUTO_EFFORT_SELF_SWITCH", None)
+            os.environ["AUTO_EFFORT_STATE_DIR"] = d
             try:
-                self.assertTrue(auto_effort.self_switch_setting())
+                out = auto_effort.process_payload({
+                    "prompt": "업그레이드 계획 세워줘",
+                    "session_id": "s-noself",
+                    "transcript_path": tpath,
+                })
+                self.assertIn("[auto-model] looks like a planning turn", out)
+                self.assertIn("and ask; on yes, switch with set_session_model", out)
+                self.assertNotIn("opted in", out)
             finally:
-                if old is None:
+                if old_cfg is None:
                     os.environ.pop("AUTO_EFFORT_CONFIG", None)
                 else:
-                    os.environ["AUTO_EFFORT_CONFIG"] = old
+                    os.environ["AUTO_EFFORT_CONFIG"] = old_cfg
+                if old_state is None:
+                    os.environ.pop("AUTO_EFFORT_STATE_DIR", None)
+                else:
+                    os.environ["AUTO_EFFORT_STATE_DIR"] = old_state
 
 
 class TestEndToEnd(unittest.TestCase):

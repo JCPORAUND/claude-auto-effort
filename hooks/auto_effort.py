@@ -23,7 +23,7 @@ from typing import Dict, List, Optional, Tuple
 VALID_LEVELS: Tuple[str, ...] = ("low", "medium", "high", "xhigh")
 LEVEL_RANK = {lvl: i for i, lvl in enumerate(VALID_LEVELS)}
 DEDUPE_WINDOW_PROMPTS = 5
-DEDUPE_WINDOWS = {"plan": 5, "execute": 20, "plan-self": 3, "execute-self": 3}
+DEDUPE_WINDOWS = {"plan": 5, "execute": 20}
 MAX_LINE_LEN = 480
 SHORT_SEND_MAX_WORDS = 6
 LONG_PROMPT_CHARS = 300
@@ -637,53 +637,25 @@ def effort_line(level: Optional[str], term: Optional[str], current: Optional[str
     return _clip(line)
 
 
-def self_switch_setting() -> bool:
-    """True when the user has opted in to Claude switching its own model (config "self_switch": true)."""
-    raw = os.environ.get("AUTO_EFFORT_SELF_SWITCH", "").strip().lower()
-    if raw:
-        return raw in ("1", "true", "yes", "on")
-    cfg = Path(os.environ.get("AUTO_EFFORT_CONFIG", "~/.claude/auto-effort.json")).expanduser()
-    try:
-        data = json.loads(cfg.read_text(encoding="utf-8"))
-        return isinstance(data, dict) and data.get("self_switch") is True
-    except Exception:
-        return False
-
-
-def model_line(planning: Optional[str], level: Optional[str], family: Optional[str], planner: str,
-               self_switch: bool = False) -> Tuple[Optional[str], Optional[str]]:
+def model_line(planning: Optional[str], level: Optional[str], family: Optional[str], planner: str) -> Tuple[Optional[str], Optional[str]]:
     """Return (dedupe key, line) for a model suggestion, or (None, None)."""
     if planner == "off" or family is None:
         return None, None
     strong = family in ("mythos", "fable")
-    if self_switch:
-        if planning and not strong:
-            return "plan-self", _clip(
-                f"[auto-model] looks like a planning turn ({planning}). The user opted in to self-switching: if your "
-                f"model ID is not Mythos or Fable and this sets the goal and approach for multi-step work, switch now "
-                f"with set_session_model (session_id self, model {PLANNER_MODEL_ALIAS[planner]}) before planning and say "
-                f"so in one line; the app's approval prompt is the user's yes. No such tool: suggest /model."
-            )
-        if strong and not planning and level in ("low", "medium", "keep", None):
-            return "execute-self", _clip(
-                f"[auto-model] not a planning turn. The user opted in to self-switching: if your model ID is Mythos or "
-                f"Fable and the goal and approach are settled, switch now with set_session_model (session_id self, "
-                f"model claude-opus-5-5) and say so in one line; the switch applies from your next request. No such tool: suggest /model opus."
-            )
-        return None, None
     if planning and not strong:
+        alias = PLANNER_MODEL_ALIAS[planner]
         extra = ' No Mythos access? Skill "mythos-access".' if planner == "fable" else ""
         return "plan", _clip(
             f"[auto-model] looks like a planning turn ({planning}). If your model ID is not "
             f"Mythos or Fable and this sets the goal and approach for multi-step work, tell the user "
             f"in one line that planning is better on "
-            f"{PLANNER_LABEL[planner]} (/model {PLANNER_MODEL_ALIAS[planner]}) and ask; on yes, switch yourself with set_session_model (session_id self) if available, else they run /model; if declined, proceed.{extra}"
+            f"{PLANNER_LABEL[planner]} (/model {alias}) and ask; on yes, switch with set_session_model (session_id self) if available; if that is refused or unavailable, ask the user to type /model {alias}; if declined, proceed.{extra}"
         )
     if strong and not planning and level in ("low", "medium", "keep"):
         return "execute", _clip(
             f"[auto-model] not a planning turn. If your system prompt's model ID is Mythos or Fable and the goal "
-            f"and approach are settled, offer once to switch back to Opus (/model opus) to save cost; on yes, switch yourself "
-            f"with set_session_model (session_id self) if you have it."
+            f"and approach are settled, offer once to switch back to Opus (/model opus) to save cost; on yes, "
+            f"switch with set_session_model (session_id self) if available; if that is refused or unavailable, ask the user to type /model opus."
         )
     return None, None
 
@@ -754,7 +726,7 @@ def process_payload(payload: dict) -> Optional[str]:
 
     level, term, planning = classify(prompt)
     lines: List[str] = [effort_line(level, term, current, family)]
-    key, mline = model_line(term if planning else None, level, family, planner_setting(), self_switch_setting())
+    key, mline = model_line(term if planning else None, level, family, planner_setting())
     if _dedupe(session_str, key) and mline:
         lines.append(mline)
     return "\n".join(lines)

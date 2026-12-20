@@ -32,7 +32,7 @@ Automatic per-turn reasoning effort selection for Claude Code using a lightweigh
 {"planner": "fable"}
 ```
 
-`fable` (default), `mythos`, or `off`. Add `"self_switch": true` to let Claude switch its own model without asking first (desktop app only; the app's approval prompt still applies). Mythos 5.2 is available only to organizations verified through Anthropic's verification programs, and it has the same specifications and pricing as Fable 5.2, so Fable is the right planner for most users. The `mythos-access` skill helps check access and apply.
+`fable` (default), `mythos`, or `off`. Mythos 5.2 is available only to organizations verified through Anthropic's verification programs, and it has the same specifications and pricing as Fable 5.2, so Fable is the right planner for most users. The `mythos-access` skill helps check access and apply.
 
 ## Install
 
@@ -110,7 +110,7 @@ python3 -m unittest discover -s tests
 
 - **Per-turn only:** Skill frontmatter `effort:` applies only to the current turn and resets to the session level on the next turn. For a session-wide change, use `/effort <level>`.
 - **Hints are regex; the decision is Claude's.** The hint is stdlib-only and zero-latency. Claude makes the final call after reading the request, and the reasoning it spends before the skill call runs at the previous level.
-- **Model switches need the user's yes.** Skills and hooks cannot change the model. In the desktop app Claude can switch itself with `set_session_model` once the user agrees (the app may ask again); elsewhere the user runs `/model ...`.
+- **Model switches need the user's yes.** Skills and hooks cannot change the model. In the desktop app Claude can switch itself with `set_session_model` once the user agrees (the app may ask again); in auto mode the session cannot switch itself unless the user asked for it, and Claude then asks the user to run `/model ...`, as elsewhere.
 
 ---
 
@@ -132,12 +132,12 @@ Claude Code가 작업 성격에 맞춰 턴 단위로 추론 강도(`effort`)를 
   - 계획 턴이 Opus나 Sonnet에서 돌면 Fable(검증받은 조직은 Mythos)로 계획하자고 한 줄 제안합니다.
   - Mythos나 Fable에서 실행 작업을 하면, 목표와 방법이 정해진 뒤 Opus로 돌아가자고 제안합니다.
   - 가벼운 하위 작업은 `model: "sonnet"`으로 보내라고 안내합니다.
-  - 사용자가 「응」 하면 데스크톱 앱에서는 Claude가 `set_session_model`로 직접 모델을 바꿉니다(앱이 한 번 더 물을 수 있음). 그 도구가 없는 곳에서는 사용자가 `/model`을 칩니다.
+  - 사용자가 「응」 하면 데스크톱 앱에서는 Claude가 `set_session_model`로 직접 모델을 바꿉니다(앱이 한 번 더 물을 수 있음). 자동 모드에서는 사용자가 직접 요청한 경우가 아니면 세션이 스스로 모델을 바꿀 수 없으므로, 그 도구가 없는 곳과 마찬가지로 Claude가 사용자에게 `/model`을 실행해 달라고 안내합니다.
   - 프롬프트 직전에 한 `/model` 전환은 훅이 돈 뒤에야 기록되므로, 안내 줄의 모델은 「마지막으로 본 모델」로만 표시하고 Claude는 자기 시스템 프롬프트의 모델 ID를 따릅니다.
 
 ### 동작 방식
 
-`UserPromptSubmit` 훅(`auto_effort.py`)이 매 턴 한두 줄을 덧붙이면, Claude가 판정한 뒤 필요하면 `effort-<level>` 스킬을 먼저 부릅니다. 다음 턴에는 원래 세션 수준으로 돌아갑니다. 계획용 모델은 `~/.claude/auto-effort.json`의 `{"planner": "fable" | "mythos" | "off"}`로 정하고, 기본값은 `fable`입니다. `"self_switch": true`를 넣으면 Claude가 먼저 묻지 않고 데스크톱 앱 도구로 직접 모델을 바꿉니다(앱 승인 창은 그대로 뜰 수 있음). Mythos 5.2는 Anthropic 검증 프로그램을 통과한 조직만 쓸 수 있고 Fable 5.2와 사양·가격이 같습니다. 권한 확인과 신청은 `mythos-access` 스킬이 도와줍니다.
+`UserPromptSubmit` 훅(`auto_effort.py`)이 매 턴 한두 줄을 덧붙이면, Claude가 판정한 뒤 필요하면 `effort-<level>` 스킬을 먼저 부릅니다. 다음 턴에는 원래 세션 수준으로 돌아갑니다. 계획용 모델은 `~/.claude/auto-effort.json`의 `{"planner": "fable" | "mythos" | "off"}`로 정하고, 기본값은 `fable`입니다. Mythos 5.2는 Anthropic 검증 프로그램을 통과한 조직만 쓸 수 있고 Fable 5.2와 사양·가격이 같습니다. 권한 확인과 신청은 `mythos-access` 스킬이 도와줍니다.
 
 ### 설치
 

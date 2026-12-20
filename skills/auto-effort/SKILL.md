@@ -32,11 +32,10 @@ Match reasoning effort to each turn's task instead of keeping an entire session 
 
 ## 2b. Model Guidance (`[auto-model]`)
 
-Skills and hooks cannot switch the model. In the Claude desktop app, Claude can switch its own session with `set_session_model` (`session_id: "self"`, model id as the picker lists it), but only after the user says yes to that switch, and the app may still show its own approval. Elsewhere the user runs `/model`.
+Skills and hooks cannot switch the model. In the Claude desktop app, Claude can switch its own session with `set_session_model` (`session_id: "self"`, model id as the picker lists it), but only after the user says yes to that switch, and the app may still show its own approval. In auto mode the switch is refused unless the user asked for it in their own words, so if it is refused, ask the user to type `/model` instead; never claim the model changed until the tool succeeded. Elsewhere the user runs `/model`.
 - **Planning turn on Opus or Sonnet:** a planning turn sets the goal and the approach for multi-step or costly work. Say in one line that planning is better on the planner model and ask. On yes, switch yourself (above) and say so in one line. The planner is Fable (`/model fable`) by default, or Mythos (`/model claude-mythos-5-2`) when `~/.claude/auto-effort.json` has `{"planner": "mythos"}`. If the user declines, proceed. Do this when the hook says so, or when you judge it yourself from the model ID in your system prompt. Ask at most once per task.
 - **Execution on Mythos or Fable:** once the goal and approach are settled, offer once to switch back to Opus (`/model opus`); on yes, switch yourself and say so in one line.
 - **No Mythos access:** the `mythos-access` skill explains how to check and apply. Fable 5.2 has the same specs and price, so most users can stay on Fable.
-- **Self-switch mode** (`"self_switch": true` in `~/.claude/auto-effort.json`, off by default): the user has asked Claude to switch its own model without asking first. When the hook says "opted in to self-switching", call `set_session_model` with `session_id: "self"` right away (planner model before planning, `claude-opus-5-5` once execution starts) and say so in one line. The app's own approval prompt is the user's yes; if it is declined, carry on and do not retry this task.
 - **Light subagent work** (lookups, counting, relays, reading logs): pass `model: "sonnet"` on the `Agent` call with `effort: "low"`.
 
 ## 3. Subagents, Workflows, and New Sessions
