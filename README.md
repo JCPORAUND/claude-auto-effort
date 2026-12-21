@@ -8,10 +8,9 @@ Automatic per-turn reasoning effort selection for Claude Code using a lightweigh
 - **Regex hints cover the common cases.** These include relays, single-email deletes, short sends, lookups and short questions (`low`); work verbs such as fix, make, post, review, upgrade, 고쳐, 만들어, 올려 and 검토 (`medium`); deploys, payroll, transfers, force pushes and planning or design (`high`); and incident root cause and legal or labor disputes (`xhigh`). Acks and continuations (`ok`, `done`, `로그인했어`, `이어서`) keep the current level.
 - **Noise is ignored.** Pasted content, `!` shell commands, fenced code, quoted lines, HTML comments and past-tense reports (`배포했어`, `deployed`) don't count. Relay or notification turns (cross-session messages, task notifications, subagent reports) get no line: they are short, and an extra call would cost more than it saves.
 - **Model guidance (`[auto-model]`).**
-  - Planning turns on Opus or Sonnet get a one-line suggestion to plan on Fable (or Mythos, for verified organizations).
-  - Execution turns on Mythos or Fable get a suggestion to switch back to Opus once the goal and approach are settled.
-  - Light subagent work gets `model: "sonnet"`.
-  - The hook never switches models itself. After the user says yes, Claude switches its own session with the desktop app's `set_session_model` tool where it exists; otherwise the user runs `/model`.
+  - Asks before starting the work: suggests Fable (or Mythos, for verified organizations) before multi-step planning on Opus or Sonnet, and suggests returning to Opus before executing a settled plan on Mythos or Fable.
+  - Self-contained execution on Mythos or Fable can run directly in an `Agent` subagent with `model: "opus"`, and light subagent work gets `model: "sonnet"`.
+  - The hook never switches models itself. On yes, Claude switches first with `set_session_model` in the desktop app, confirms the active model with `get_session`, and then runs the work in the same turn; when that tool is unavailable or refused, the user runs `/model`.
 - **No approval prompts.** Four tiny `effort-<level>` skills set frontmatter `effort: <level>` for the rest of the turn.
 
 ## How it works
@@ -20,9 +19,9 @@ Automatic per-turn reasoning effort selection for Claude Code using a lightweigh
 2. It injects `additionalContext` like:
    ```text
    [auto-effort] current=medium hint=high (계획). Once you understand the request, judge the level yourself ... Last seen model=opus (unverified: trust the model ID in your system prompt).
-   [auto-model] looks like a planning turn (계획). If your system prompt's model ID is not Mythos or Fable and this really sets the goal and approach for multi-step work, first tell the user in one line that planning is better on Fable (/model fable) and wait ...
+   [auto-model] looks like a planning turn (계획). If your system prompt's model ID is not Mythos or Fable and this sets the goal and approach for multi-step work: ask BEFORE planning (question card) to switch to Fable (/model fable); on yes, switch with set_session_model (session_id self) first, then plan in the same turn ...
    ```
-3. Claude calls `Skill("effort-high")` first if needed. The next turn returns to the session default. Model suggestions repeat at most once per 5 prompts (planning) or 20 prompts (back to Opus).
+3. Claude calls `Skill("effort-high")` first if needed. The next turn returns to the session default. Model suggestions repeat at most once per 5 prompts.
 
 ### Planner model setting
 
@@ -110,7 +109,7 @@ python3 -m unittest discover -s tests
 
 - **Per-turn only:** Skill frontmatter `effort:` applies only to the current turn and resets to the session level on the next turn. For a session-wide change, use `/effort <level>`.
 - **Hints are regex; the decision is Claude's.** The hint is stdlib-only and zero-latency. Claude makes the final call after reading the request, and the reasoning it spends before the skill call runs at the previous level.
-- **Model switches need the user's yes.** Skills and hooks cannot change the model. In the desktop app Claude can switch itself with `set_session_model` once the user agrees (the app may ask again); in auto mode the session cannot switch itself unless the user asked for it, and Claude then asks the user to run `/model ...`, as elsewhere.
+- **Model switches need the user's yes.** Skills and hooks cannot change the model. Claude asks before starting the work; on yes, in the desktop app it calls `set_session_model` first, checks the result with `get_session`, and does the work in the same turn (or delegates self-contained execution on Mythos or Fable to an Opus subagent). In auto mode or where that tool does not exist, Claude asks the user to run `/model ...`.
 
 ---
 
@@ -129,10 +128,9 @@ Claude Code가 작업 성격에 맞춰 턴 단위로 추론 강도(`effort`)를 
   - 「응」, 「done」, 「로그인했어」, 「이어서」는 지금 수준을 그대로 유지합니다.
 - **분류에서 빼는 것:** 붙여넣은 글, `!` 셸 명령, 코드 펜스, 인용줄, 이미 끝난 일을 알리는 말(「배포했어」)은 분류에 쓰지 않습니다. 세션 간 메시지와 알림 턴에는 안내를 붙이지 않습니다.
 - **모델 안내 (`[auto-model]`):**
-  - 계획 턴이 Opus나 Sonnet에서 돌면 Fable(검증받은 조직은 Mythos)로 계획하자고 한 줄 제안합니다.
-  - Mythos나 Fable에서 실행 작업을 하면, 목표와 방법이 정해진 뒤 Opus로 돌아가자고 제안합니다.
-  - 가벼운 하위 작업은 `model: "sonnet"`으로 보내라고 안내합니다.
-  - 사용자가 「응」 하면 데스크톱 앱에서는 Claude가 `set_session_model`로 직접 모델을 바꿉니다(앱이 한 번 더 물을 수 있음). 자동 모드에서는 사용자가 직접 요청한 경우가 아니면 세션이 스스로 모델을 바꿀 수 없으므로, 그 도구가 없는 곳과 마찬가지로 Claude가 사용자에게 `/model`을 실행해 달라고 안내합니다.
+  - 작업을 시작하기 전에 먼저 묻습니다. Opus나 Sonnet에서 다단계 계획을 세우기 전에는 Fable(검증받은 조직은 Mythos)을, Mythos나 Fable에서 정해진 계획을 실행하기 전에는 Opus 전환을 제안합니다.
+  - Mythos나 Fable에서 짧게 지시할 수 있는 독립 실행 작업은 묻지 않고 `model: "opus"` 하위 에이전트(`Agent`)로 바로 실행하고, 가벼운 하위 작업은 `model: "sonnet"`으로 보냅니다.
+  - 사용자가 동의하면 데스크톱 앱에서는 작업 전에 `set_session_model`로 먼저 전환하고 `get_session`으로 확인한 뒤 같은 턴에서 작업을 진행합니다. 자동 모드에서 거절되거나 도구가 없는 곳에서는 `/model` 명령을 안내합니다.
   - 프롬프트 직전에 한 `/model` 전환은 훅이 돈 뒤에야 기록되므로, 안내 줄의 모델은 「마지막으로 본 모델」로만 표시하고 Claude는 자기 시스템 프롬프트의 모델 ID를 따릅니다.
 
 ### 동작 방식

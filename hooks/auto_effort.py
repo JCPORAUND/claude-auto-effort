@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UserPromptSubmit hook for Claude Code: per-turn effort and model guidance (v2).
+"""UserPromptSubmit hook for Claude Code: per-turn effort and model guidance (v3).
 
 Every real user turn gets one short line with the session's real current effort and
 model (read from the transcript) and a regex hint, and asks Claude to judge the effort
@@ -23,8 +23,8 @@ from typing import Dict, List, Optional, Tuple
 VALID_LEVELS: Tuple[str, ...] = ("low", "medium", "high", "xhigh")
 LEVEL_RANK = {lvl: i for i, lvl in enumerate(VALID_LEVELS)}
 DEDUPE_WINDOW_PROMPTS = 5
-DEDUPE_WINDOWS = {"plan": 5, "execute": 20}
-MAX_LINE_LEN = 480
+DEDUPE_WINDOWS = {"plan": 5, "execute": 5}
+MAX_LINE_LEN = 500
 SHORT_SEND_MAX_WORDS = 6
 LONG_PROMPT_CHARS = 300
 TRANSCRIPT_WINDOWS: Tuple[int, ...] = (262144, 2097152, 16777216)
@@ -637,7 +637,13 @@ def effort_line(level: Optional[str], term: Optional[str], current: Optional[str
     return _clip(line)
 
 
-def model_line(planning: Optional[str], level: Optional[str], family: Optional[str], planner: str) -> Tuple[Optional[str], Optional[str]]:
+def model_line(
+    planning: Optional[str],
+    level: Optional[str],
+    family: Optional[str],
+    planner: str,
+    strong_run: int = 1,
+) -> Tuple[Optional[str], Optional[str]]:
     """Return (dedupe key, line) for a model suggestion, or (None, None)."""
     if planner == "off" or family is None:
         return None, None
@@ -646,22 +652,27 @@ def model_line(planning: Optional[str], level: Optional[str], family: Optional[s
         alias = PLANNER_MODEL_ALIAS[planner]
         extra = ' No Mythos access? Skill "mythos-access".' if planner == "fable" else ""
         return "plan", _clip(
-            f"[auto-model] looks like a planning turn ({planning}). If your model ID is not "
-            f"Mythos or Fable and this sets the goal and approach for multi-step work, tell the user "
-            f"in one line that planning is better on "
-            f"{PLANNER_LABEL[planner]} (/model {alias}) and ask; on yes, switch with set_session_model (session_id self) if available; if that is refused or unavailable, ask the user to type /model {alias}; if declined, proceed.{extra}"
+            f"[auto-model] looks like a planning turn ({planning}). If your system prompt's model ID is not "
+            f"Mythos or Fable and this sets the goal and approach for multi-step work: ask BEFORE planning "
+            f"(question card) to switch to {PLANNER_LABEL[planner]} (/model {alias}); on yes, switch with "
+            f"set_session_model (session_id self) first, then plan in the same turn; if refused or unavailable, "
+            f"ask the user to type /model {alias}; if declined, proceed.{extra}"
         )
-    if strong and not planning and level in ("low", "medium", "keep"):
+    if strong and not planning and level in ("low", "medium", "keep", None):
+        n = max(1, strong_run)
+        label = PLANNER_LABEL.get(family, family.title())
         return "execute", _clip(
-            f"[auto-model] not a planning turn. If your system prompt's model ID is Mythos or Fable and the goal "
-            f"and approach are settled, offer once to switch back to Opus (/model opus) to save cost; on yes, "
-            f"switch with set_session_model (session_id self) if available; if that is refused or unavailable, ask the user to type /model opus."
+            f"[auto-model] {label} for {n} turn(s) since the last planning turn. If your system prompt's model ID "
+            f"is Mythos or Fable and this turn executes a settled plan: ask BEFORE the work (question card), "
+            f"switch to Opus with set_session_model (session_id self) first (/model opus if refused or unavailable), "
+            f"then work. Self-contained work: Agent with model \"opus\", no question. Small turn: just do it. "
+            f"Declined in this task: say nothing."
         )
     return None, None
 
 
 # ---------------------------------------------------------------------------
-# Dedupe state (model suggestions only)
+# Dedupe and strong-model run state
 # ---------------------------------------------------------------------------
 
 def _state_dir() -> Path:
@@ -671,34 +682,57 @@ def _state_dir() -> Path:
     return Path(tempfile.gettempdir()) / "claude_auto_effort"
 
 
-def _dedupe(session_id: str, key: Optional[str]) -> bool:
-    """Advance the session turn counter; True if `key` may be emitted now."""
+def _advance_session_state(
+    session_id: str,
+    family: Optional[str],
+    is_plan: bool,
+    level: Optional[str],
+    planning_term: Optional[str],
+    planner: str,
+) -> Tuple[int, Optional[str]]:
+    """Update turn/strong_run/emitted state and return (strong_run, emitted_model_line)."""
+    strong = family in ("mythos", "fable")
     if not session_id:
-        return key is not None
+        srun = 1 if (strong and not is_plan) else 0
+        _, mline = model_line(planning_term, level, family, planner, srun)
+        return srun, mline
     try:
         sdir = _state_dir()
         sdir.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha1(session_id.encode("utf-8", errors="ignore")).hexdigest()[:20]
         spath = sdir / f"{digest}.json"
         turn = 0
+        strong_run = 0
         emitted: Dict[str, int] = {}
         if spath.is_file():
             raw = json.loads(spath.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                turn = int(raw.get("turn", 0))
+                raw_turn = raw.get("turn", 0)
+                if isinstance(raw_turn, int):
+                    turn = raw_turn
+                raw_srun = raw.get("strong_run", 0)
+                if isinstance(raw_srun, int) and raw_srun >= 0:
+                    strong_run = raw_srun
                 raw_emitted = raw.get("emitted")
                 if isinstance(raw_emitted, dict):
                     emitted = {k: v for k, v in raw_emitted.items() if isinstance(k, str) and isinstance(v, int)}
         turn += 1
-        emitted = {k: v for k, v in emitted.items() if (turn - v) <= DEDUPE_WINDOWS.get(k, DEDUPE_WINDOW_PROMPTS)}
-        ok = False
+        strong_run = (strong_run + 1) if (strong and not is_plan) else 0
+        key, mline = model_line(planning_term, level, family, planner, strong_run)
+        emitted = {k: v for k, v in emitted.items() if (turn - v) < DEDUPE_WINDOWS.get(k, DEDUPE_WINDOW_PROMPTS)}
+        emit_now = False
         if key is not None and key not in emitted:
-            ok = True
+            emit_now = True
             emitted[key] = turn
-        spath.write_text(json.dumps({"turn": turn, "emitted": emitted}), encoding="utf-8")
-        return ok
+        spath.write_text(
+            json.dumps({"turn": turn, "strong_run": strong_run, "emitted": emitted}),
+            encoding="utf-8",
+        )
+        return strong_run, (mline if emit_now else None)
     except Exception:
-        return key is not None
+        srun = 1 if (strong and not is_plan) else 0
+        _, mline = model_line(planning_term, level, family, planner, srun)
+        return srun, mline
 
 
 # ---------------------------------------------------------------------------
@@ -726,8 +760,15 @@ def process_payload(payload: dict) -> Optional[str]:
 
     level, term, planning = classify(prompt)
     lines: List[str] = [effort_line(level, term, current, family)]
-    key, mline = model_line(term if planning else None, level, family, planner_setting())
-    if _dedupe(session_str, key) and mline:
+    _, mline = _advance_session_state(
+        session_str,
+        family,
+        planning,
+        level,
+        term if planning else None,
+        planner_setting(),
+    )
+    if mline:
         lines.append(mline)
     return "\n".join(lines)
 

@@ -1,4 +1,4 @@
-"""Unit and end-to-end tests for hooks/auto_effort.py (v2)."""
+"""Unit and end-to-end tests for hooks/auto_effort.py (v3)."""
 
 from __future__ import annotations
 
@@ -292,30 +292,47 @@ class TestModelLine(unittest.TestCase):
         self.assertIn("mythos-access", line)
 
     def test_execution_on_strong_suggests_opus(self) -> None:
-        for fam in ("mythos", "fable"):
-            key, line = auto_effort.model_line(None, "low", fam, "mythos")
-            self.assertEqual(key, "execute")
-            self.assertIn("/model opus", line)
+        for fam, label in (("mythos", "Mythos"), ("fable", "Fable")):
+            for lv in ("low", "medium", "keep", None):
+                key, line = auto_effort.model_line(None, lv, fam, "mythos", strong_run=3)
+                self.assertEqual(key, "execute")
+                self.assertIn("/model opus", line)
+                self.assertIn(f"{label} for 3 turn(s)", line)
+                self.assertIn("BEFORE", line)
 
     def test_no_line_cases(self) -> None:
         self.assertEqual(auto_effort.model_line("설계", "high", "mythos", "mythos"), (None, None))
         self.assertEqual(auto_effort.model_line(None, "medium", "opus", "mythos"), (None, None))
         self.assertEqual(auto_effort.model_line(None, "high", "mythos", "mythos"), (None, None))
+        self.assertEqual(auto_effort.model_line(None, "xhigh", "mythos", "mythos"), (None, None))
         self.assertEqual(auto_effort.model_line("설계", "high", "opus", "off"), (None, None))
         self.assertEqual(auto_effort.model_line("설계", "high", None, "mythos"), (None, None))
 
+    def test_both_lines_contain_before_and_fit_max_line_len(self) -> None:
+        for planner in ("fable", "mythos"):
+            _, pline = auto_effort.model_line("scheduled job install", "high", "opus", planner)
+            self.assertIn("BEFORE", pline)
+            self.assertLessEqual(len(pline), auto_effort.MAX_LINE_LEN)
+            self.assertNotIn("…", pline)
+        for fam in ("mythos", "fable"):
+            _, eline = auto_effort.model_line(None, None, fam, "fable", strong_run=12)
+            self.assertIn("BEFORE", eline)
+            self.assertLessEqual(len(eline), auto_effort.MAX_LINE_LEN)
+            self.assertNotIn("…", eline)
+
     def test_self_switch_config_has_no_effect(self) -> None:
         import inspect
-        self.assertEqual(len(inspect.signature(auto_effort.model_line).parameters), 4)
+        self.assertEqual(len(inspect.signature(auto_effort.model_line).parameters), 5)
         self.assertFalse(hasattr(auto_effort, "self_switch_setting"))
         for planner in ("fable", "mythos"):
             _, pline = auto_effort.model_line("architecture", "high", "opus", planner)
             self.assertLessEqual(len(pline), auto_effort.MAX_LINE_LEN)
-            self.assertNotIn("...", pline)
-            self.assertIn("if that is refused or unavailable, ask the user to type /model", pline)
-        _, eline = auto_effort.model_line(None, "medium", "mythos", "mythos")
+            self.assertNotIn("…", pline)
+            self.assertIn("if refused or unavailable, ask the user to type /model", pline)
+        _, eline = auto_effort.model_line(None, "medium", "mythos", "mythos", strong_run=2)
         self.assertLessEqual(len(eline), auto_effort.MAX_LINE_LEN)
-        self.assertIn("if that is refused or unavailable, ask the user to type /model opus", eline)
+        self.assertNotIn("…", eline)
+        self.assertIn("/model opus if refused or unavailable", eline)
         with tempfile.TemporaryDirectory() as d:
             cfg = os.path.join(d, "c.json")
             tpath = os.path.join(d, "t.jsonl")
@@ -334,7 +351,7 @@ class TestModelLine(unittest.TestCase):
                     "transcript_path": tpath,
                 })
                 self.assertIn("[auto-model] looks like a planning turn", out)
-                self.assertIn("and ask; on yes, switch with set_session_model", out)
+                self.assertIn("on yes, switch with set_session_model", out)
                 self.assertNotIn("opted in", out)
             finally:
                 if old_cfg is None:
@@ -410,13 +427,58 @@ class TestEndToEnd(unittest.TestCase):
         _, text = self._run({"prompt": "전략비서팀장한테 전달해", "session_id": "s4c", "transcript_path": self._transcript()})
         self.assertNotIn("[auto-model]", text)
 
-    def test_execute_suggestion_window_is_long(self) -> None:
+    def test_execute_suggestion_window_is_five(self) -> None:
         t = self._transcript("medium", "claude-mythos-5-2")
         seen = []
-        for _ in range(12):
-            _, text = self._run({"prompt": "고쳐서 올려", "session_id": "s4d", "transcript_path": t})
+        texts = []
+        for _ in range(7):
+            # "random words here" yields hint=none (level None), verifying execute fires on None too.
+            _, text = self._run({"prompt": "random words here", "session_id": "s4d", "transcript_path": t})
             seen.append("[auto-model]" in text)
-        self.assertEqual(seen, [True] + [False] * 11)
+            texts.append(text)
+        self.assertEqual(seen, [True, False, False, False, False, True, False])
+        self.assertIn("Mythos for 1 turn(s)", texts[0])
+        self.assertIn("Mythos for 6 turn(s)", texts[5])
+
+    def test_strong_run_counts_and_resets_on_planning_or_non_strong(self) -> None:
+        import hashlib
+        sid = "s-strong-run"
+        digest = hashlib.sha1(sid.encode("utf-8")).hexdigest()[:20]
+        spath = Path(self.tmp.name) / f"{digest}.json"
+        t_strong = self._transcript("medium", "claude-fable-5-2")
+        t_opus = os.path.join(self.tmp.name, "t_opus.jsonl")
+        with open(t_opus, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "assistant", "effort": "medium", "message": {"model": "claude-opus-5-5"}}) + "\n")
+
+        self._run({"prompt": "고쳐서 올려", "session_id": sid, "transcript_path": t_strong})
+        self.assertEqual(json.loads(spath.read_text(encoding="utf-8"))["strong_run"], 1)
+        self._run({"prompt": "random note", "session_id": sid, "transcript_path": t_strong})
+        self.assertEqual(json.loads(spath.read_text(encoding="utf-8"))["strong_run"], 2)
+
+        # Planning turn on strong model resets strong_run to 0.
+        self._run({"prompt": "업그레이드 계획 세워줘", "session_id": sid, "transcript_path": t_strong})
+        self.assertEqual(json.loads(spath.read_text(encoding="utf-8"))["strong_run"], 0)
+
+        # Count up again, then reset when transcript shows non-strong family.
+        _, text = self._run({"prompt": "check status", "session_id": sid, "transcript_path": t_strong})
+        self.assertEqual(json.loads(spath.read_text(encoding="utf-8"))["strong_run"], 1)
+        self._run({"prompt": "check status", "session_id": sid, "transcript_path": t_opus})
+        self.assertEqual(json.loads(spath.read_text(encoding="utf-8"))["strong_run"], 0)
+
+    def test_old_state_file_without_strong_run_is_tolerated(self) -> None:
+        import hashlib
+        sid = "s-legacy-state"
+        digest = hashlib.sha1(sid.encode("utf-8")).hexdigest()[:20]
+        spath = Path(self.tmp.name) / f"{digest}.json"
+        spath.write_text(json.dumps({"turn": 4, "emitted": {}}), encoding="utf-8")
+        t = self._transcript("medium", "claude-mythos-5-2")
+        proc, text = self._run({"prompt": "just a plain note", "session_id": sid, "transcript_path": t})
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("hint=none", text)
+        self.assertIn("Mythos for 1 turn(s)", text)
+        saved = json.loads(spath.read_text(encoding="utf-8"))
+        self.assertEqual(saved["turn"], 5)
+        self.assertEqual(saved["strong_run"], 1)
 
     def test_payload_effort_wins_over_transcript(self) -> None:
         _, text = self._run({"prompt": "배포해", "session_id": "s5", "effort": {"level": "xhigh"},
